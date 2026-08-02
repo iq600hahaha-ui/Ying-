@@ -1,0 +1,119 @@
+-- ==========================================
+-- สคริปต์หลัก Blade Ball (ServerScriptService)
+-- ==========================================
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+
+-- 1. สร้าง/เตรียม RemoteEvent สำหรับการกด Parry
+local parryEvent = ReplicatedStorage:FindFirstChild("ParryEvent")
+if not parryEvent then
+	parryEvent = Instance.new("RemoteEvent")
+	parryEvent.Name = "ParryEvent"
+	parryEvent.Parent = ReplicatedStorage
+end
+
+-- 2. ตั้งค่าสถานะเริ่มต้นของเกม
+local ball = workspace:WaitForChild("Ball")
+local currentTarget = nil
+local ballSpeed = 30
+local isGameActive = false
+local currentTween = nil
+
+-- ฟังก์ชันดึงรายชื่อผู้เล่นที่ยังมีชีวิตอยู่
+local function getAlivePlayers()
+	local alive = {}
+	for _, player in pairs(Players:GetPlayers()) do
+		if player.Character and player.Character:FindFirstChild("Humanoid") and player.Character.Humanoid.Health > 0 then
+			table.insert(alive, player)
+		end
+	end
+	return alive
+end
+
+-- ฟังก์ชันสุ่มเลือกเป้าหมายใหม่
+local function changeTarget(excludePlayer)
+	local alivePlayers = getAlivePlayers()
+	local available = {}
+	
+	for _, p in pairs(alivePlayers) do
+		if p ~= excludePlayer then
+			table.insert(available, p)
+		end
+	end
+	
+	if #available > 0 then
+		currentTarget = available[math.random(1, #available)]
+	elseif #alivePlayers == 1 then
+		currentTarget = alivePlayers[1]
+	else
+		currentTarget = nil
+	end
+end
+
+-- ฟังก์ชันสั่งให้ลูกบอลพุ่งไปหาเป้าหมาย
+local function updateBallMovement()
+	if not isGameActive or not currentTarget then return end
+	
+	local char = currentTarget.Character
+	if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+	
+	local targetPos = char.HumanoidRootPart.Position
+	local distance = (targetPos - ball.Position).Magnitude
+	local duration = distance / ballSpeed
+
+	if currentTween then
+		currentTween:Cancel()
+	end
+
+	local tweenInfo = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
+	currentTween = TweenService:Create(ball, tweenInfo, {Position = targetPos})
+	currentTween:Play()
+end
+
+-- 3. ระบบรับสัญญาณเมื่อผู้เล่นกด Parry
+parryEvent.OnServerEvent:Connect(function(player)
+	if player == currentTarget and isGameActive then
+		local char = player.Character
+		if char and char:FindFirstChild("HumanoidRootPart") then
+			local distance = (ball.Position - char.HumanoidRootPart.Position).Magnitude
+			
+			-- ตรวจสอบระยะบล็อก (18 studs)
+			if distance <= 18 then
+				ballSpeed = ballSpeed + 5 -- เพิ่มความเร็วเมื่อบล็อกสำเร็จ
+				changeTarget(player)
+				updateBallMovement()
+			end
+		end
+	end
+end)
+
+-- 4. ลูปการทำงานหลักของเกม (Game Loop)
+task.spawn(function()
+	task.wait(3) -- รอผู้เล่นโหลดเข้าเกม
+	isGameActive = true
+	changeTarget(nil)
+	
+	while isGameActive do
+		task.wait(0.1)
+		
+		if currentTarget then
+			updateBallMovement()
+			
+			-- ตรวจสอบว่าลูกบอลชนเป้าหมายหรือยัง
+			local char = currentTarget.Character
+			if char and char:FindFirstChild("HumanoidRootPart") then
+				local distance = (ball.Position - char.HumanoidRootPart.Position).Magnitude
+				if distance <= 3.5 then
+					char.Humanoid:TakeDamage(100) -- จัดการผู้เล่นที่โดนบอล
+					ballSpeed = 30 -- รีเซ็ตความเร็ว
+					task.wait(1)
+					changeTarget(nil)
+				end
+			end
+		else
+			changeTarget(nil)
+		end
+	end
+end)
